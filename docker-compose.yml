@@ -1,0 +1,61 @@
+services:
+  db:
+    image: mongo:6
+    container_name: repaso-db
+    environment:
+    
+      MONGO_INITDB_ROOT_USERNAME: ${MONGO_USER:-admin}
+      MONGO_INITDB_ROOT_PASSWORD: ${MONGO_PASSWORD:-admin123}
+      MONGO_INITDB_DATABASE: userdb
+    volumes:
+      - repaso_db_data:/data/db
+    healthcheck:
+      test: ["CMD", "mongosh", "--quiet", "--eval", "db.adminCommand('ping').ok"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    restart: unless-stopped
+    networks:
+      - repaso-net
+
+  backend:
+    build:
+      context: ./backend/crud-application
+    image: repaso-backend:latest
+    container_name: repaso-backend
+    environment:
+      SPRING_DATA_MONGODB_URI: mongodb://${MONGO_USER:-admin}:${MONGO_PASSWORD:-admin123}@db:27017/userdb?authSource=admin
+    depends_on:
+      db:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "nc -z localhost 8080 || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 40s
+    restart: unless-stopped
+    networks:
+      - repaso-net
+
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+    image: repaso-frontend:latest
+    container_name: repaso-frontend
+    depends_on:
+      backend:
+        condition: service_healthy
+    ports:
+      - "80:80"
+    restart: unless-stopped
+    networks:
+      - repaso-net
+
+volumes:
+  repaso_db_data:
+
+networks:
+  repaso-net:
+    driver: bridge

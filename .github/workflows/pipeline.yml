@@ -1,0 +1,81 @@
+name: CI/CD Repaso624
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+jobs:
+  # ---------- 1. TEST ----------
+  test:
+    runs-on: self-hosted
+    env:
+      NET: repaso-test-net-${{ github.run_id }}
+      MG: repaso-test-db-${{ github.run_id }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Levantar MongoDB efimero
+        run: |
+          docker network create "$NET"
+          docker run -d --name "$MG" --network "$NET" mongo:6
+          for i in $(seq 1 30); do
+            docker exec "$MG" mongosh --quiet --eval "db.adminCommand('ping').ok" && exit 0
+            sleep 2
+          done
+          echo "MongoDB no arranco"; exit 1
+
+      - name: Pruebas del backend (contenedor efimero)
+        run: |
+          mkdir -p "$HOME/.m2-ci"
+          docker run --rm \
+            --network "$NET" \
+            -u "$(id -u):$(id -g)" \
+            -e HOME=/tmp \
+            -e SPRING_DATA_MONGODB_URI=mongodb://$MG:27017/userdb \
+            -v "$PWD/backend/crud-application":/app \
+            -v "$HOME/.m2-ci":/m2 \
+            -w /app \
+            maven:3.9-eclipse-temurin-17 \
+            mvn -B -Dmaven.repo.local=/m2 clean test
+
+      - name: Verificar que el frontend compila
+        run: |
+          docker run --rm \
+            -u "$(id -u):$(id -g)" \
+            -e HOME=/tmp \
+            -v "$PWD/frontend/crud-application":/app \
+            -w /app \
+            node:18-alpine \
+            sh -c "npm install --legacy-peer-deps && npx ng build --configuration production"
+
+      - name: Limpiar MongoDB efimero
+        if: always()
+        run: |
+          docker rm -f "$MG" || true
+          docker network rm "$NET" || true
+
+  # ---------- 2. BUILD ----------
+  build:
+    needs: test
+    runs-on: self-hosted
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Compilar imagenes Docker
+        run: docker compose build
+
+  # ---------- 3. DEPLOY ----------
+  deploy:
+    needs: build
+    runs-on: self-hosted
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Levantar / actualizar contenedores
+        run: docker compose up -d --remove-orphans
+
+      - name: Estado de los servicios
+        run: docker compose ps
+
+      - name: Limpiar imagenes antiguas
+        run: docker image prune -f
