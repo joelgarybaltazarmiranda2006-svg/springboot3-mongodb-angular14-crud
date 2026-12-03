@@ -40,13 +40,17 @@ jobs:
 
       - name: Verificar que el frontend compila
         run: |
+          mkdir -p "$HOME/.npm-ci"
           docker run --rm \
+            --dns=1.1.1.1 \
             -u "$(id -u):$(id -g)" \
             -e HOME=/tmp \
+            -e NPM_CONFIG_CACHE=/npm-cache \
             -v "$PWD/frontend/crud-application":/app \
+            -v "$HOME/.npm-ci":/npm-cache \
             -w /app \
             node:18-alpine \
-            sh -c "npm install --legacy-peer-deps && npx ng build --configuration production"
+            sh -c "npm install --legacy-peer-deps --prefer-offline --fetch-retries=5 --fetch-retry-mintimeout=20000 --fetch-retry-maxtimeout=120000 && npx ng build --configuration production"
 
       - name: Limpiar MongoDB efimero
         if: always()
